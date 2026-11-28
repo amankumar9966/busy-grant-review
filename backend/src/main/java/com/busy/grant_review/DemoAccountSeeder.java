@@ -22,11 +22,19 @@ public class DemoAccountSeeder {
                     "PROGRAM_OFFICER", encoder.encode(password));
             addAccount(jdbc, "Demo Reviewer", "reviewer@demo.example",
                     "REVIEWER", encoder.encode(password));
+
+            jdbc.sql("""
+                    INSERT INTO funding_rounds (name)
+                    VALUES ('Community Grants')
+                    ON CONFLICT (name) DO NOTHING
+                    """)
+                    .update();
         };
     }
 
-    private void addAccount(JdbcClient jdbc, String name, String email,
-                            String role, String passwordHash) {
+    private void addAccount(
+            JdbcClient jdbc, String name, String email,
+            String role, String passwordHash) {
         jdbc.sql("""
                 INSERT INTO users (full_name, email, role, password_hash)
                 VALUES (:name, :email, :role, :passwordHash)
