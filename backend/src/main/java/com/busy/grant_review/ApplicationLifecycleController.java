@@ -15,6 +15,12 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+
+import org.springframework.web.bind.annotation.RequestBody;
+
 @RestController
 public class ApplicationLifecycleController {
 
@@ -65,6 +71,79 @@ public class ApplicationLifecycleController {
                 .update();
 
         recordStatusChange(id, principal.getName(), currentStatus, "UNDER_REVIEW");
+    }
+
+        @PostMapping("/api/applications/{id}/decision")
+    @PreAuthorize("hasRole('PROGRAM_OFFICER')")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
+    public void decide(
+            @PathVariable("id") long id,
+            @Valid @RequestBody DecisionRequest request,
+            Principal principal) {
+        String currentStatus = lockStatus(id);
+
+        if (!"UNDER_REVIEW".equals(currentStatus)) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "Only an UNDER_REVIEW application can be decided. "
+                            + "Current status: " + currentStatus + ".");
+        }
+
+        long completedCount = jdbc.sql("""
+                SELECT COUNT(*)
+                FROM reviews review
+                JOIN reviewer_assignments assignment
+                    ON assignment.id = review.assignment_id
+                WHERE review.application_id = :applicationId
+                  AND review.status = 'COMPLETED'
+                  AND assignment.removed_at IS NULL
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM reviewer_conflicts conflict
+                      WHERE conflict.application_id = review.application_id
+                        AND conflict.reviewer_id = review.reviewer_id
+                  )
+                """)
+                .param("applicationId", id)
+                .query(Long.class)
+                .single();
+
+        if (completedCount < 3) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "A decision requires at least three completed reviews. "
+                            + "This application has " + completedCount + ".");
+        }
+
+        jdbc.sql("""
+                UPDATE grant_applications a
+                SET status = 'DECIDED',
+                    decision = :decision,
+                    decision_notes = :notes,
+                    decided_by = actor.id,
+                    decided_at = CURRENT_TIMESTAMP,
+                    updated_at = CURRENT_TIMESTAMP
+                FROM users actor
+                WHERE a.id = :applicationId
+                  AND actor.email = :actorEmail
+                """)
+                .param("applicationId", id)
+                .param("decision", request.decision().name())
+                .param("notes", request.notes())
+                .param("actorEmail", principal.getName())
+                .update();
+
+        recordStatusChange(id, principal.getName(), currentStatus, "DECIDED");
+    }
+
+    public record DecisionRequest(
+            @NotNull FundingDecision decision,
+            @Size(max = 4000) String notes) {}
+
+    public enum FundingDecision {
+        APPROVED,
+        REJECTED
     }
 
     private String lockStatus(long id) {
