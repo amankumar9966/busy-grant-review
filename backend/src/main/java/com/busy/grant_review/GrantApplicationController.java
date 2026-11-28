@@ -132,6 +132,49 @@ public class GrantApplicationController {
         }
     }
 
+        @PostMapping("/api/applications/{id}/archive")
+    @PreAuthorize("hasRole('PROGRAM_OFFICER')")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void archive(@PathVariable("id") long id, Principal principal) {
+        setArchived(id, true, principal);
+    }
+
+    @PostMapping("/api/applications/{id}/restore")
+    @PreAuthorize("hasRole('PROGRAM_OFFICER')")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void restore(@PathVariable("id") long id, Principal principal) {
+        setArchived(id, false, principal);
+    }
+
+    private void setArchived(long id, boolean archived, Principal principal) {
+        int eventsWritten = jdbc.sql("""
+                WITH changed AS (
+                    UPDATE grant_applications a
+                    SET archived = :archived,
+                        updated_at = CURRENT_TIMESTAMP
+                    FROM users actor
+                    WHERE a.id = :applicationId
+                      AND a.archived <> :archived
+                      AND actor.email = :actorEmail
+                      AND actor.role = 'PROGRAM_OFFICER'
+                      AND actor.enabled = true
+                    RETURNING a.id, actor.id AS actor_id
+                )
+                INSERT INTO application_events (application_id, actor_id, event_type)
+                SELECT id, actor_id, :eventType
+                FROM changed
+                """)
+                .param("applicationId", id)
+                .param("archived", archived)
+                .param("actorEmail", principal.getName())
+                .param("eventType", archived ? "ARCHIVED" : "RESTORED")
+                .update();
+
+        if (eventsWritten == 0) {
+            getApplication(id, principal);
+        }
+    }
+
     @GetMapping("/api/applications/{id}")
     public ApplicationDetail getApplication(
             @PathVariable("id") long id, Principal principal) {
