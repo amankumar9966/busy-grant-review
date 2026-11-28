@@ -25,6 +25,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PutMapping;
 
 @RestController
 public class GrantApplicationController {
@@ -91,7 +92,47 @@ public class GrantApplicationController {
         return application;
     }
 
-        @GetMapping("/api/applications/{id}")
+        @PutMapping("/api/applications/{id}")
+    @PreAuthorize("hasRole('PROGRAM_OFFICER')")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void update(
+            @PathVariable("id") long id,
+            @Valid @RequestBody CreateApplicationRequest request,
+            Principal principal) {
+        int updated = jdbc.sql("""
+                UPDATE grant_applications a
+                SET organization_name = :organization,
+                    contact_email = :email,
+                    funding_round_id = fr.id,
+                    amount_requested = :amount,
+                    submission_date = :submissionDate,
+                    owning_officer_id = officer.id,
+                    updated_at = CURRENT_TIMESTAMP
+                FROM funding_rounds fr, users officer
+                WHERE a.id = :applicationId
+                  AND fr.id = :roundId
+                  AND officer.id = :ownerId
+                  AND officer.role = 'PROGRAM_OFFICER'
+                  AND officer.enabled = true
+                """)
+                .param("applicationId", id)
+                .param("organization", request.organizationName().trim())
+                .param("email", request.contactEmail().trim())
+                .param("amount", request.amountRequested())
+                .param("submissionDate", request.submissionDate())
+                .param("ownerId", request.owningOfficerId())
+                .param("roundId", request.fundingRoundId())
+                .update();
+
+        if (updated == 0) {
+            getApplication(id, principal);
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST,
+                    "Choose an existing funding round and an enabled program officer.");
+        }
+    }
+
+    @GetMapping("/api/applications/{id}")
     public ApplicationDetail getApplication(
             @PathVariable("id") long id, Principal principal) {
         return jdbc.sql("""
