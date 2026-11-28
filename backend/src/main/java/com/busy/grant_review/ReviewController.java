@@ -19,6 +19,7 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.bind.annotation.PostMapping;
 
 @RestController
 public class ReviewController {
@@ -71,6 +72,48 @@ public class ReviewController {
                 .optional()
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.CONFLICT, "A completed review cannot be edited."));
+    }
+
+    @PostMapping("/api/applications/{id}/review/complete")
+    @PreAuthorize("hasRole('REVIEWER')")
+    @Transactional
+    public SavedDraft completeReview(
+            @PathVariable("id") long applicationId, Principal principal) {
+        ActiveAssignment assignment = lockActiveAssignment(
+                applicationId, principal.getName());
+
+        SavedDraft completed = jdbc.sql("""
+                UPDATE reviews
+                SET status = 'COMPLETED',
+                    completed_at = CURRENT_TIMESTAMP,
+                    updated_at = CURRENT_TIMESTAMP
+                WHERE assignment_id = :assignmentId
+                  AND status = 'DRAFT'
+                  AND impact_score IS NOT NULL
+                  AND feasibility_score IS NOT NULL
+                  AND budget_justification_score IS NOT NULL
+                  AND comments ~ '[^[:space:]]'
+                RETURNING id, status
+                """)
+                .param("assignmentId", assignment.id())
+                .query((row, rowNumber) -> new SavedDraft(
+                        row.getLong("id"), row.getString("status")))
+                .optional()
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.CONFLICT,
+                        "Complete an unfinished draft with all three scores and written comments."));
+
+        jdbc.sql("""
+                INSERT INTO application_events (
+                    application_id, actor_id, event_type
+                )
+                VALUES (:applicationId, :reviewerId, 'REVIEW_COMPLETED')
+                """)
+                .param("applicationId", applicationId)
+                .param("reviewerId", assignment.reviewerId())
+                .update();
+
+        return completed;
     }
 
     private ActiveAssignment lockActiveAssignment(long applicationId, String email) {
