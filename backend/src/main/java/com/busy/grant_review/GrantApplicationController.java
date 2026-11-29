@@ -27,6 +27,11 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
 
+import java.time.OffsetDateTime;
+import java.util.List;
+
+import org.springframework.transaction.annotation.Isolation;
+
 @RestController
 public class GrantApplicationController {
 
@@ -221,6 +226,121 @@ public class GrantApplicationController {
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "Application not found."));
     }
+
+    @GetMapping("/api/applications/{id}/history")
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public ApplicationHistory history(
+            @PathVariable("id") long id, Principal principal) {
+        getApplication(id, principal);
+
+        List<TimelineEntry> timeline = jdbc.sql("""
+                WITH entries AS (
+                    SELECT id, actor_id, event_type, old_status, new_status,
+                           event_details ->> 'reason' AS message,
+                           CAST(event_details ->> 'assignmentId' AS bigint) AS assignment_id,
+                           event_details ->> 'dueDate' AS due_date,
+                           created_at
+                    FROM application_events
+                    WHERE application_id = :applicationId
+
+                    UNION ALL
+
+                    SELECT id, author_id, 'COMMENT', NULL, NULL,
+                           comment_text, NULL, NULL, created_at
+                    FROM application_comments
+                    WHERE application_id = :applicationId
+                )
+                SELECT entries.*, actor.full_name AS actor_name,
+                       reviewer.full_name AS reviewer_name
+                FROM entries
+                LEFT JOIN users actor ON actor.id = entries.actor_id
+                LEFT JOIN reviewer_assignments assignment ON assignment.id = entries.assignment_id
+                LEFT JOIN users reviewer ON reviewer.id = assignment.reviewer_id
+                ORDER BY entries.created_at DESC, entries.event_type, entries.id DESC
+                """)
+                .param("applicationId", id)
+                .query((row, rowNumber) -> new TimelineEntry(
+                        row.getLong("id"),
+                        row.getString("event_type"),
+                        row.getString("actor_name"),
+                        row.getString("old_status"),
+                        row.getString("new_status"),
+                        row.getString("message"),
+                        row.getString("reviewer_name"),
+                        row.getString("due_date"),
+                        row.getObject("created_at", OffsetDateTime.class)))
+                .list();
+
+        List<CompletedReview> reviews = jdbc.sql("""
+                SELECT review.id, reviewer.full_name, review.impact_score,
+                       review.feasibility_score, review.budget_justification_score,
+                       review.comments, review.completed_at
+                FROM reviews review
+                JOIN users reviewer ON reviewer.id = review.reviewer_id
+                WHERE review.application_id = :applicationId
+                  AND review.status = 'COMPLETED'
+                ORDER BY review.completed_at, review.id
+                """)
+                .param("applicationId", id)
+                .query((row, rowNumber) -> new CompletedReview(
+                        row.getLong("id"),
+                        row.getString("full_name"),
+                        row.getInt("impact_score"),
+                        row.getInt("feasibility_score"),
+                        row.getInt("budget_justification_score"),
+                        row.getString("comments"),
+                        row.getObject("completed_at", OffsetDateTime.class)))
+                .list();
+
+        return new ApplicationHistory(timeline, reviews);
+    }
+
+    @PostMapping("/api/applications/{id}/comments")
+    @ResponseStatus(HttpStatus.CREATED)
+    @Transactional
+    public void addComment(
+            @PathVariable("id") long id,
+            @Valid @RequestBody CommentRequest request,
+            Principal principal) {
+        jdbc.sql("SELECT id FROM grant_applications WHERE id = :id FOR UPDATE")
+                .param("id", id)
+                .query(Long.class)
+                .optional()
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Application not found."));
+
+        getApplication(id, principal);
+
+        int written = jdbc.sql("""
+                INSERT INTO application_comments (application_id, author_id, comment_text)
+                SELECT :applicationId, id, :comment
+                FROM users
+                WHERE email = :authorEmail
+                """)
+                .param("applicationId", id)
+                .param("comment", request.comment().trim())
+                .param("authorEmail", principal.getName())
+                .update();
+
+        if (written != 1) {
+            throw new IllegalStateException("Could not record the comment author.");
+        }
+    }
+
+    public record CommentRequest(@NotBlank @Size(max = 3000) String comment) {}
+
+    public record ApplicationHistory(
+            List<TimelineEntry> timeline, List<CompletedReview> completedReviews) {}
+
+    public record TimelineEntry(
+            long id, String eventType, String actorName,
+            String oldStatus, String newStatus, String message,
+            String reviewerName, String dueDate, OffsetDateTime occurredAt) {}
+
+    public record CompletedReview(
+            long id, String reviewerName, int impactScore,
+            int feasibilityScore, int budgetJustificationScore,
+            String comments, OffsetDateTime completedAt) {}
 
     public record ApplicationDetail(
             long id,
