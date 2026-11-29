@@ -141,6 +141,47 @@ public class ReviewerAssignmentController {
         return new CreatedAssignment(assignmentId, status);
     }
 
+    @GetMapping("/api/applications/{id}/assignments")
+    @PreAuthorize("hasRole('PROGRAM_OFFICER')")
+    public List<AssignmentView> listAssignments(@PathVariable("id") long applicationId) {
+        boolean applicationExists = jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM grant_applications WHERE id = :applicationId)
+                """)
+                .param("applicationId", applicationId)
+                .query(Boolean.class)
+                .single();
+
+        if (!applicationExists) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Application not found.");
+        }
+
+        return jdbc.sql("""
+                SELECT a.id, a.reviewer_id, reviewer.full_name, a.due_date,
+                       COALESCE(r.status, 'PENDING') AS review_status,
+                       a.due_date < CURRENT_DATE AND r.status IS DISTINCT FROM 'COMPLETED'
+                           AS overdue
+                FROM reviewer_assignments a
+                JOIN users reviewer ON reviewer.id = a.reviewer_id
+                LEFT JOIN reviews r ON r.assignment_id = a.id
+                WHERE a.application_id = :applicationId
+                  AND a.removed_at IS NULL
+                ORDER BY reviewer.full_name, a.id
+                """)
+                .param("applicationId", applicationId)
+                .query((row, rowNumber) -> new AssignmentView(
+                        row.getLong("id"),
+                        row.getLong("reviewer_id"),
+                        row.getString("full_name"),
+                        row.getObject("due_date", LocalDate.class),
+                        row.getString("review_status"),
+                        row.getBoolean("overdue")))
+                .list();
+    }
+
+    public record AssignmentView(
+            long id, long reviewerId, String reviewerName,
+            LocalDate dueDate, String reviewStatus, boolean overdue) {}
+
     @PutMapping("/api/applications/{id}/assignments/{assignmentId}/due-date")
     @PreAuthorize("hasRole('PROGRAM_OFFICER')")
     @ResponseStatus(HttpStatus.NO_CONTENT)

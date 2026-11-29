@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { api } from './api.js'
 import { amount, formatTimestamp, statusLabels } from './format.js'
 import { useJson } from './useJson.js'
+import { OfficerWorkflow, ReviewerWorkflow } from './GrantWorkflow.jsx'
 
 const PAGE_SIZE = 12
 const appPath = (id) => '/api/applications/' + id
@@ -332,6 +333,11 @@ export function ApplicationDetail({ id, user }) {
             </dl>
             {app.decisionNotes && <><h3>Decision notes</h3><p className="preserve">{app.decisionNotes}</p></>}
           </section>
+          {officerOnly(user)
+            ? <OfficerWorkflow application={app}
+                completedCount={history.data?.completedReviews.length ?? 0}
+                refresh={() => setRevision((current) => current + 1)} />
+            : <ReviewerWorkflow application={app} refresh={() => setRevision((current) => current + 1)} />}
         </>
       )}
       {history.loading && <p role="status">Loading history…</p>}

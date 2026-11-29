@@ -159,3 +159,18 @@ textarea { resize: vertical; }
   .application-filters, .form-grid, .facts { grid-template-columns: minmax(0, 1fr); }
   .score-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+.workflow-grid { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 1rem; align-items: start; }
+.workflow-stack { display: grid; gap: 0.7rem; margin-top: 0.75rem; }
+.workflow-stack button { justify-self: start; }
+.assignment-list { list-style: none; margin: 0.7rem 0 0; padding: 0; }
+.assignment-row { border-top: 1px solid var(--line); padding: 0.7rem 0; display: flex; align-items: center; flex-wrap: wrap; gap: 0.65rem; }
+.assignment-controls { width: 100%; display: flex; flex-wrap: wrap; align-items: end; gap: 0.5rem; }
+.inline-form { display: flex; gap: 0.55rem; flex-wrap: wrap; align-items: end; }
+.inline-form label { min-width: 9rem; }
+.assign-form { border-top: 1px solid var(--line); padding-top: 0.75rem; margin-top: 0.65rem; }
+.review-form-scores { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.65rem; }
+button.danger { color: #872d2e; border-color: #dfb7b4; }
+button.danger:hover { background: #fff0ee; }
+@media (max-width: 760px) { .workflow-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 480px) { .review-form-scores { grid-template-columns: minmax(0, 1fr); } }

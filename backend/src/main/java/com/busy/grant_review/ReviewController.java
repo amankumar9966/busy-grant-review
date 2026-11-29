@@ -1,6 +1,7 @@
 package com.busy.grant_review;
 
 import java.security.Principal;
+import java.time.LocalDate;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Max;
@@ -14,6 +15,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.ExceptionHandler;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -32,6 +34,40 @@ public class ReviewController {
     public ReviewController(JdbcClient jdbc) {
         this.jdbc = jdbc;
     }
+
+    @GetMapping("/api/applications/{id}/review")
+    @PreAuthorize("hasRole('REVIEWER')")
+    public MyReview myReview(@PathVariable("id") long applicationId, Principal principal) {
+        return jdbc.sql("""
+                SELECT a.due_date, COALESCE(r.status, 'PENDING') AS review_status,
+                       CAST(r.impact_score AS integer) AS impact_score,
+                       CAST(r.feasibility_score AS integer) AS feasibility_score,
+                       CAST(r.budget_justification_score AS integer) AS budget_justification_score,
+                       r.comments
+                FROM reviewer_assignments a
+                JOIN users reviewer ON reviewer.id = a.reviewer_id
+                LEFT JOIN reviews r ON r.assignment_id = a.id
+                WHERE a.application_id = :applicationId
+                  AND a.removed_at IS NULL
+                  AND reviewer.email = :email
+                  AND reviewer.enabled = true
+                """)
+                .param("applicationId", applicationId)
+                .param("email", principal.getName())
+                .query((row, rowNumber) -> new MyReview(
+                        row.getObject("due_date", LocalDate.class),
+                        row.getString("review_status"),
+                        row.getObject("impact_score", Integer.class),
+                        row.getObject("feasibility_score", Integer.class),
+                        row.getObject("budget_justification_score", Integer.class),
+                        row.getString("comments")))
+                .optional()
+                .orElseThrow(this::assignmentNotFound);
+    }
+
+    public record MyReview(
+            LocalDate dueDate, String status, Integer impactScore,
+            Integer feasibilityScore, Integer budgetJustificationScore, String comments) {}
 
     @PutMapping("/api/applications/{id}/review/draft")
     @PreAuthorize("hasRole('REVIEWER')")
