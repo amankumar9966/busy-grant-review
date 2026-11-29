@@ -17,9 +17,12 @@ import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import jakarta.validation.constraints.NotBlank;
 
 @RestController
 public class ReviewController {
@@ -115,6 +118,71 @@ public class ReviewController {
 
         return completed;
     }
+
+    @PostMapping("/api/applications/{id}/review/conflict")
+    @PreAuthorize("hasRole('REVIEWER')")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
+    public void declareConflict(
+            @PathVariable("id") long applicationId,
+            @Valid @RequestBody ConflictRequest request,
+            Principal principal) {
+        ActiveAssignment assignment = lockActiveAssignment(
+                applicationId, principal.getName());
+
+        boolean completed = jdbc.sql("""
+                SELECT EXISTS (
+                    SELECT 1 FROM reviews
+                    WHERE assignment_id = :assignmentId
+                      AND status = 'COMPLETED'
+                )
+                """)
+                .param("assignmentId", assignment.id())
+                .query(Boolean.class)
+                .single();
+
+        if (completed) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT,
+                    "A conflict cannot withdraw an already completed review.");
+        }
+
+        jdbc.sql("""
+                INSERT INTO reviewer_conflicts (application_id, reviewer_id, reason)
+                VALUES (:applicationId, :reviewerId, :reason)
+                """)
+                .param("applicationId", applicationId)
+                .param("reviewerId", assignment.reviewerId())
+                .param("reason", request.reason().trim())
+                .update();
+
+        jdbc.sql("""
+                UPDATE reviewer_assignments
+                SET removed_at = CURRENT_TIMESTAMP, removed_by = :reviewerId
+                WHERE id = :assignmentId
+                """)
+                .param("assignmentId", assignment.id())
+                .param("reviewerId", assignment.reviewerId())
+                .update();
+
+        jdbc.sql("""
+                INSERT INTO application_events (
+                    application_id, actor_id, event_type, event_details
+                )
+                VALUES
+                    (:applicationId, :reviewerId, 'CONFLICT_DECLARED',
+                     jsonb_build_object('reason', CAST(:reason AS text))),
+                    (:applicationId, :reviewerId, 'REVIEWER_REMOVED',
+                     jsonb_build_object('assignmentId', CAST(:assignmentId AS bigint)))
+                """)
+                .param("applicationId", applicationId)
+                .param("reviewerId", assignment.reviewerId())
+                .param("reason", request.reason().trim())
+                .param("assignmentId", assignment.id())
+                .update();
+    }
+
+    public record ConflictRequest(@NotBlank @Size(max = 1000) String reason) {}
 
     private ActiveAssignment lockActiveAssignment(long applicationId, String email) {
         jdbc.sql("""
