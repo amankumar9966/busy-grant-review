@@ -21,6 +21,9 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+
 @RestController
 public class ReviewerAssignmentController {
 
@@ -63,10 +66,7 @@ public class ReviewerAssignmentController {
 
         checkEligibility(applicationId, reviewerId);
 
-        long actorId = jdbc.sql("SELECT id FROM users WHERE email = :email")
-                .param("email", principal.getName())
-                .query(Long.class)
-                .single();
+        long actorId = officerId(principal);
 
         long assignmentId = jdbc.sql("""
                 INSERT INTO reviewer_assignments (
@@ -127,6 +127,133 @@ public class ReviewerAssignmentController {
 
         return new CreatedAssignment(assignmentId, status);
     }
+
+    @PutMapping("/api/applications/{id}/assignments/{assignmentId}/due-date")
+    @PreAuthorize("hasRole('PROGRAM_OFFICER')")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
+    public void changeDueDate(
+            @PathVariable("id") long applicationId,
+            @PathVariable("assignmentId") long assignmentId,
+            @Valid @RequestBody DueDateRequest request,
+            Principal principal) {
+        AssignmentState assignment = lockEditableAssignment(applicationId, assignmentId);
+
+        if (assignment.dueDate().equals(request.dueDate())) {
+            return;
+        }
+
+        jdbc.sql("""
+                UPDATE reviewer_assignments
+                SET due_date = :dueDate
+                WHERE id = :assignmentId
+                """)
+                .param("dueDate", request.dueDate())
+                .param("assignmentId", assignmentId)
+                .update();
+
+        recordAssignmentChange(applicationId, assignmentId,
+                officerId(principal), "ASSIGNMENT_DUE_DATE_CHANGED", request.dueDate());
+    }
+
+    @DeleteMapping("/api/applications/{id}/assignments/{assignmentId}")
+    @PreAuthorize("hasRole('PROGRAM_OFFICER')")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    @Transactional
+    public void remove(
+            @PathVariable("id") long applicationId,
+            @PathVariable("assignmentId") long assignmentId,
+            Principal principal) {
+        AssignmentState assignment = lockEditableAssignment(applicationId, assignmentId);
+        long actorId = officerId(principal);
+
+        jdbc.sql("""
+                UPDATE reviewer_assignments
+                SET removed_at = CURRENT_TIMESTAMP, removed_by = :actorId
+                WHERE id = :assignmentId
+                """)
+                .param("actorId", actorId)
+                .param("assignmentId", assignmentId)
+                .update();
+
+        recordAssignmentChange(applicationId, assignmentId,
+                actorId, "REVIEWER_REMOVED", assignment.dueDate());
+    }
+
+    private AssignmentState lockEditableAssignment(long applicationId, long assignmentId) {
+        jdbc.sql("""
+                SELECT id FROM grant_applications
+                WHERE id = :applicationId
+                FOR UPDATE
+                """)
+                .param("applicationId", applicationId)
+                .query(Long.class)
+                .optional()
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Application not found."));
+
+        AssignmentState assignment = jdbc.sql("""
+                SELECT a.due_date,
+                       EXISTS (
+                           SELECT 1 FROM reviews r
+                           WHERE r.assignment_id = a.id AND r.status = 'COMPLETED'
+                       ) AS completed
+                FROM reviewer_assignments a
+                WHERE a.id = :assignmentId
+                  AND a.application_id = :applicationId
+                  AND a.removed_at IS NULL
+                FOR UPDATE OF a
+                """)
+                .param("applicationId", applicationId)
+                .param("assignmentId", assignmentId)
+                .query((row, rowNumber) -> new AssignmentState(
+                        row.getObject("due_date", LocalDate.class),
+                        row.getBoolean("completed")))
+                .optional()
+                .orElseThrow(() -> new ResponseStatusException(
+                        HttpStatus.NOT_FOUND, "Active assignment not found."));
+
+        if (assignment.completed()) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT, "An assignment with a completed review cannot be changed.");
+        }
+
+        return assignment;
+    }
+
+    private long officerId(Principal principal) {
+        return jdbc.sql("SELECT id FROM users WHERE email = :email")
+                .param("email", principal.getName())
+                .query(Long.class)
+                .single();
+    }
+
+    private void recordAssignmentChange(
+            long applicationId, long assignmentId, long actorId,
+            String eventType, LocalDate dueDate) {
+        jdbc.sql("""
+                INSERT INTO application_events (
+                    application_id, actor_id, event_type, event_details
+                )
+                VALUES (
+                    :applicationId, :actorId, :eventType,
+                    jsonb_build_object(
+                        'assignmentId', CAST(:assignmentId AS bigint),
+                        'dueDate', CAST(:dueDate AS date)
+                    )
+                )
+                """)
+                .param("applicationId", applicationId)
+                .param("assignmentId", assignmentId)
+                .param("actorId", actorId)
+                .param("eventType", eventType)
+                .param("dueDate", dueDate)
+                .update();
+    }
+
+    public record DueDateRequest(@NotNull LocalDate dueDate) {}
+
+    private record AssignmentState(LocalDate dueDate, boolean completed) {}
 
     private void checkEligibility(long applicationId, long reviewerId) {
         Eligibility eligibility = jdbc.sql("""
