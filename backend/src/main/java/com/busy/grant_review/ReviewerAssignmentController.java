@@ -24,13 +24,26 @@ import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
+
+import jakarta.validation.constraints.NotEmpty;
+
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.web.bind.annotation.GetMapping;
+
 @RestController
 public class ReviewerAssignmentController {
 
     private final JdbcClient jdbc;
+    private final TransactionTemplate assignmentTransactions;
 
-    public ReviewerAssignmentController(JdbcClient jdbc) {
+    public ReviewerAssignmentController(
+            JdbcClient jdbc, PlatformTransactionManager transactionManager) {
         this.jdbc = jdbc;
+        this.assignmentTransactions = new TransactionTemplate(transactionManager);
     }
 
     @PostMapping("/api/applications/{id}/assignments")
@@ -255,6 +268,112 @@ public class ReviewerAssignmentController {
 
     private record AssignmentState(LocalDate dueDate, boolean completed) {}
 
+        @GetMapping("/api/reviewers")
+    @PreAuthorize("hasRole('PROGRAM_OFFICER')")
+    public List<ReviewerOption> listReviewers() {
+        return jdbc.sql("""
+                SELECT id, full_name
+                FROM users
+                WHERE role = 'REVIEWER' AND enabled = true
+                ORDER BY full_name, id
+                """)
+                .query((row, rowNumber) -> new ReviewerOption(
+                        row.getLong("id"), row.getString("full_name")))
+                .list();
+    }
+
+    @PostMapping("/api/assignments/bulk")
+    @PreAuthorize("hasRole('PROGRAM_OFFICER')")
+    public BulkReport assignRound(
+            @Valid @RequestBody BulkRequest request, Principal principal) {
+        boolean roundExists = jdbc.sql("""
+                SELECT EXISTS (SELECT 1 FROM funding_rounds WHERE id = :roundId)
+                """)
+                .param("roundId", request.fundingRoundId())
+                .query(Boolean.class)
+                .single();
+
+        if (!roundExists) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Funding round not found.");
+        }
+
+        var reviewerIds = new LinkedHashSet<>(request.reviewerIds());
+        List<ReviewerOption> reviewers = jdbc.sql("""
+                SELECT id, full_name
+                FROM users
+                WHERE id IN (:reviewerIds) AND role = 'REVIEWER' AND enabled = true
+                ORDER BY id
+                """)
+                .param("reviewerIds", reviewerIds)
+                .query((row, rowNumber) -> new ReviewerOption(
+                        row.getLong("id"), row.getString("full_name")))
+                .list();
+
+        if (reviewers.size() != reviewerIds.size()) {
+            throw new ResponseStatusException(
+                    HttpStatus.BAD_REQUEST, "Choose enabled reviewer accounts.");
+        }
+
+        List<RoundApplication> applications = jdbc.sql("""
+                SELECT id, organization_name
+                FROM grant_applications
+                WHERE funding_round_id = :roundId
+                ORDER BY id
+                """)
+                .param("roundId", request.fundingRoundId())
+                .query((row, rowNumber) -> new RoundApplication(
+                        row.getLong("id"), row.getString("organization_name")))
+                .list();
+
+        List<BulkEntry> entries = new ArrayList<>();
+        for (RoundApplication application : applications) {
+            for (ReviewerOption reviewer : reviewers) {
+                entries.add(assignPair(application, reviewer, request.dueDate(), principal));
+            }
+        }
+
+        long succeeded = entries.stream().filter(BulkEntry::succeeded).count();
+        return new BulkReport(succeeded, entries.size() - succeeded, entries);
+    }
+
+    private BulkEntry assignPair(
+            RoundApplication application, ReviewerOption reviewer,
+            LocalDate dueDate, Principal principal) {
+        boolean succeeded = true;
+        String message = "Assigned.";
+
+        try {
+            assignmentTransactions.executeWithoutResult(transaction ->
+                    assign(application.id(), new AssignReviewerRequest(reviewer.id(), dueDate),
+                            principal));
+        } catch (AssignmentRefused refusal) {
+            if (refusal.reason == RefusalReason.ALREADY_ASSIGNED) {
+                message = "Already assigned. Existing due date kept.";
+            } else {
+                succeeded = false;
+                message = refusal.getReason();
+            }
+        }
+
+        return new BulkEntry(application.id(), application.organizationName(),
+                reviewer.id(), reviewer.fullName(), succeeded, message);
+    }
+
+    public record ReviewerOption(long id, String fullName) {}
+
+    public record BulkRequest(
+            @NotNull @Positive Long fundingRoundId,
+            @NotEmpty List<@NotNull @Positive Long> reviewerIds,
+            @NotNull LocalDate dueDate) {}
+
+    public record BulkReport(long succeeded, long refused, List<BulkEntry> entries) {}
+
+    public record BulkEntry(
+            long applicationId, String organizationName, long reviewerId,
+            String reviewerName, boolean succeeded, String message) {}
+
+    private record RoundApplication(long id, String organizationName) {}
+
     private void checkEligibility(long applicationId, long reviewerId) {
         Eligibility eligibility = jdbc.sql("""
                 SELECT
@@ -290,16 +409,19 @@ public class ReviewerAssignmentController {
                 .single();
 
         if (eligibility.hasConflict()) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT, "This reviewer declared a conflict of interest.");
+            throw new AssignmentRefused(
+                    RefusalReason.CONFLICT_OF_INTEREST,
+                    "This reviewer declared a conflict of interest.");
         }
         if (eligibility.alreadyAssigned()) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT, "This reviewer is already assigned to this application.");
+            throw new AssignmentRefused(
+                    RefusalReason.ALREADY_ASSIGNED,
+                    "This reviewer is already assigned to this application.");
         }
         if (eligibility.activeCount() >= 5) {
-            throw new ResponseStatusException(
-                    HttpStatus.CONFLICT, "This reviewer already has five active assignments.");
+            throw new AssignmentRefused(
+                    RefusalReason.WORKLOAD_LIMIT,
+                    "This reviewer already has five active assignments.");
         }
     }
 
@@ -314,6 +436,21 @@ public class ReviewerAssignmentController {
             @NotNull LocalDate dueDate) {}
 
     public record CreatedAssignment(long assignmentId, String applicationStatus) {}
+
+        private enum RefusalReason {
+        CONFLICT_OF_INTEREST,
+        ALREADY_ASSIGNED,
+        WORKLOAD_LIMIT
+    }
+
+    private static class AssignmentRefused extends ResponseStatusException {
+        private final RefusalReason reason;
+
+        AssignmentRefused(RefusalReason reason, String message) {
+            super(HttpStatus.CONFLICT, message);
+            this.reason = reason;
+        }
+    }
 
     private record Eligibility(
             boolean hasConflict, boolean alreadyAssigned, long activeCount) {}
