@@ -277,7 +277,7 @@ function History({ history, onComment, busy }) {
   )
 }
 
-export function ApplicationDetail({ id, user }) {
+export function ApplicationDetail({ id, user, onWorkflowChanged }) {
   const [revision, setRevision] = useState(0)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -285,12 +285,17 @@ export function ApplicationDetail({ id, user }) {
   const history = useJson(appPath(id) + '/history', revision)
   const app = application.data
 
+  function refreshDetail() {
+    setRevision((current) => current + 1)
+    onWorkflowChanged()
+  }
+
   async function action(path, body) {
     setBusy(true)
     setError('')
     try {
       await api(appPath(id) + path, { method: 'POST', body })
-      setRevision((current) => current + 1)
+      refreshDetail()
       return true
     } catch (failure) {
       setError(failure.message)
@@ -336,8 +341,8 @@ export function ApplicationDetail({ id, user }) {
           {officerOnly(user)
             ? <OfficerWorkflow application={app}
                 completedCount={history.data?.completedReviews.length ?? 0}
-                refresh={() => setRevision((current) => current + 1)} />
-            : <ReviewerWorkflow application={app} refresh={() => setRevision((current) => current + 1)} />}
+                refresh={refreshDetail} />
+            : <ReviewerWorkflow application={app} refresh={refreshDetail} />}
         </>
       )}
       {history.loading && <p role="status">Loading history…</p>}

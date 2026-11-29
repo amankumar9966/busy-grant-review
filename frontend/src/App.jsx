@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { api } from './api.js'
 import { ApplicationDetail, ApplicationForm, Applications } from './GrantApplications.jsx'
 import { amount, statusLabels } from './format.js'
+import { AlertsPage, RoundTools } from './OfficerTools.jsx'
+import { useJson } from './useJson.js'
 
 function SignIn({ onSignedIn }) {
   const [busy, setBusy] = useState(false)
@@ -123,14 +125,18 @@ function currentRoute() {
   return window.location.hash.slice(1) || '/'
 }
 
-function ApplicationPage({ route, user }) {
+function ApplicationPage({ route, user, alerts, refreshAlerts }) {
   if (route === '/') return <><h1>Review dashboard</h1><Dashboard /></>
   if (route === '/applications') return <Applications user={user} />
   const isOfficer = user.role === 'PROGRAM_OFFICER'
+  if (isOfficer && route === '/round-tools') return <RoundTools refreshAlerts={refreshAlerts} />
+  if (isOfficer && route === '/alerts') return <AlertsPage alerts={alerts} refreshAlerts={refreshAlerts} />
   if (route === '/applications/new' && isOfficer) return <ApplicationForm key="new" user={user} />
 
   const match = route.match(/^\/applications\/([1-9][0-9]*)(\/edit)?$/)
-  if (match && !match[2]) return <ApplicationDetail key={match[1]} id={match[1]} user={user} />
+  if (match && !match[2]) return (
+    <ApplicationDetail key={match[1]} id={match[1]} user={user} onWorkflowChanged={refreshAlerts} />
+  )
   if (match && isOfficer) return <ApplicationForm key={route} id={match[1]} user={user} />
   return <p>This page is unavailable. <a href="#/applications">Go to applications</a>.</p>
 }
@@ -149,6 +155,21 @@ export default function App() {
   const [user, setUser] = useState(undefined)
   const [error, setError] = useState('')
   const [leaving, setLeaving] = useState(false)
+  const [alertRevision, setAlertRevision] = useState(0)
+  const isOfficer = user?.role === 'PROGRAM_OFFICER'
+  const alerts = useJson(isOfficer ? '/api/alerts' : null, route + ':' + alertRevision)
+
+  function refreshAlerts() {
+    setAlertRevision((current) => current + 1)
+  }
+
+  useEffect(() => {
+    if (!isOfficer) return
+    const interval = window.setInterval(() => {
+      setAlertRevision((current) => current + 1)
+    }, 60_000)
+    return () => window.clearInterval(interval)
+  }, [isOfficer])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -191,6 +212,15 @@ export default function App() {
           <a href="#/applications" aria-current={route.startsWith('/applications') ? 'page' : undefined}>
             {user.role === 'PROGRAM_OFFICER' ? 'Applications' : 'My assignments'}
           </a>
+          {isOfficer && (
+            <>
+              <a href="#/round-tools" aria-current={route === '/round-tools' ? 'page' : undefined}>Round tools</a>
+              <a href="#/alerts" aria-current={route === '/alerts' ? 'page' : undefined}>
+                Alerts
+                {alerts.data?.count > 0 && <span className="nav-count">{alerts.data.count}</span>}
+              </a>
+            </>
+          )}
         </nav>
         <div className="account">
           <div><strong>{user.fullName}</strong>
@@ -202,7 +232,7 @@ export default function App() {
       </header>
       <main className="workspace">
         {error && <p className="notice" role="alert">{error}</p>}
-        <ApplicationPage route={route} user={user} />
+        <ApplicationPage route={route} user={user} alerts={alerts} refreshAlerts={refreshAlerts} />
       </main>
     </>
   )

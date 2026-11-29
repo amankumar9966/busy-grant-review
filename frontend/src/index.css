@@ -174,3 +174,7 @@ button.danger { color: #872d2e; border-color: #dfb7b4; }
 button.danger:hover { background: #fff0ee; }
 @media (max-width: 760px) { .workflow-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 480px) { .review-form-scores { grid-template-columns: minmax(0, 1fr); } }
+
+.reviewer-picker { min-width: 0; border: 1px solid var(--line); border-radius: 0.5rem; padding: 0.75rem; margin: 0; }
+.reviewer-picker legend { font-weight: 650; padding-inline: 0.3rem; }
+.nav-count { display: inline-flex; margin-left: 0.4rem; min-width: 1.45rem; justify-content: center; border-radius: 1rem; padding-inline: 0.4rem; background: #f5d486; color: #372b12; font-size: 0.8rem; }
