@@ -138,6 +138,30 @@ public class ApplicationListController {
         return new ApplicationPage(items, rows.getFirst().total(), page, pageSize);
     }
 
+    @GetMapping("/api/application-owners")
+    public List<OwnerOption> listVisibleOwners(Principal principal) {
+        return jdbc.sql("""
+                SELECT DISTINCT owner.id, owner.full_name
+                FROM grant_applications a
+                JOIN users owner ON owner.id = a.owning_officer_id
+                JOIN users actor ON actor.email = :email AND actor.enabled = true
+                WHERE actor.role = 'PROGRAM_OFFICER'
+                   OR EXISTS (
+                       SELECT 1 FROM reviewer_assignments assignment
+                       WHERE assignment.application_id = a.id
+                         AND assignment.reviewer_id = actor.id
+                         AND assignment.removed_at IS NULL
+                   )
+                ORDER BY owner.full_name, owner.id
+                """)
+                .param("email", principal.getName())
+                .query((row, rowNumber) -> new OwnerOption(
+                        row.getLong("id"), row.getString("full_name")))
+                .list();
+    }
+
+    public record OwnerOption(long id, String fullName) {}
+
     private String sortOrder(String sortBy, String direction) {
         String column = switch (sortBy) {
             case "submissionDate" -> "submission_date";

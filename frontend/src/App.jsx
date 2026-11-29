@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 import { api } from './api.js'
+import { ApplicationDetail, ApplicationForm, Applications } from './GrantApplications.jsx'
+import { amount, statusLabels } from './format.js'
 
 function SignIn({ onSignedIn }) {
   const [busy, setBusy] = useState(false)
@@ -40,12 +42,7 @@ function SignIn({ onSignedIn }) {
 }
 
 const number = new Intl.NumberFormat('en')
-const decimal = new Intl.NumberFormat('en', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
 const weekLabel = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', timeZone: 'UTC' })
-const statusLabels = {
-  SUBMITTED: 'Submitted', ASSIGNED: 'Assigned', UNDER_REVIEW: 'Under review', DECIDED: 'Decided',
-}
-
 function Dashboard() {
   const [data, setData] = useState(null)
   const [error, setError] = useState('')
@@ -68,7 +65,7 @@ function Dashboard() {
     ['Open applications', number.format(headline.openApplications)],
     ['Applications overdue for review', number.format(headline.overdueApplications)],
     ['Ready for decision', number.format(headline.readyForDecision)],
-    ['Amount requested this month', decimal.format(headline.amountRequestedThisMonth)],
+    ['Amount requested this month', amount(headline.amountRequestedThisMonth)],
   ]
   const peak = Math.max(1, ...decisionsByWeek.map((week) => week.count))
 
@@ -111,7 +108,7 @@ function Dashboard() {
               <thead><tr><th scope="col">Round</th><th scope="col">Applications</th><th scope="col">Amount requested</th></tr></thead>
               <tbody>
                 {byFundingRound.map((round) => (
-                  <tr key={round.name}><th scope="row">{round.name}</th><td>{round.count}</td><td>{decimal.format(round.amountRequested)}</td></tr>
+                  <tr key={round.name}><th scope="row">{round.name}</th><td>{round.count}</td><td>{amount(round.amountRequested)}</td></tr>
                 ))}
               </tbody>
             </table>
@@ -122,7 +119,33 @@ function Dashboard() {
   )
 }
 
+function currentRoute() {
+  return window.location.hash.slice(1) || '/'
+}
+
+function ApplicationPage({ route, user }) {
+  if (route === '/') return <><h1>Review dashboard</h1><Dashboard /></>
+  if (route === '/applications') return <Applications user={user} />
+  const isOfficer = user.role === 'PROGRAM_OFFICER'
+  if (route === '/applications/new' && isOfficer) return <ApplicationForm key="new" user={user} />
+
+  const match = route.match(/^\/applications\/([1-9][0-9]*)(\/edit)?$/)
+  if (match && !match[2]) return <ApplicationDetail key={match[1]} id={match[1]} user={user} />
+  if (match && isOfficer) return <ApplicationForm key={route} id={match[1]} user={user} />
+  return <p>This page is unavailable. <a href="#/applications">Go to applications</a>.</p>
+}
+
 export default function App() {
+  const [route, setRoute] = useState(currentRoute)
+
+  useEffect(() => {
+    function updateRoute() {
+      setRoute(currentRoute())
+    }
+    window.addEventListener('hashchange', updateRoute)
+    return () => window.removeEventListener('hashchange', updateRoute)
+  }, [])
+
   const [user, setUser] = useState(undefined)
   const [error, setError] = useState('')
   const [leaving, setLeaving] = useState(false)
@@ -163,6 +186,12 @@ export default function App() {
     <>
       <header className="topbar">
         <span className="brand">Grant Review</span>
+        <nav className="primary-nav" aria-label="Main navigation">
+          <a href="#/" aria-current={route === '/' ? 'page' : undefined}>Dashboard</a>
+          <a href="#/applications" aria-current={route.startsWith('/applications') ? 'page' : undefined}>
+            {user.role === 'PROGRAM_OFFICER' ? 'Applications' : 'My assignments'}
+          </a>
+        </nav>
         <div className="account">
           <div><strong>{user.fullName}</strong>
             <span>{user.role === 'PROGRAM_OFFICER' ? 'Program officer' : 'Reviewer'}</span></div>
@@ -172,9 +201,8 @@ export default function App() {
         </div>
       </header>
       <main className="workspace">
-        <h1>Review dashboard</h1>
         {error && <p className="notice" role="alert">{error}</p>}
-        <Dashboard />
+        <ApplicationPage route={route} user={user} />
       </main>
     </>
   )

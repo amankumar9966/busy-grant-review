@@ -188,7 +188,7 @@ public class GrantApplicationController {
                        fr.id AS round_id, fr.name AS round_name,
                        a.amount_requested, a.submission_date,
                        owner.id AS officer_id, owner.full_name AS officer_name,
-                       a.status, a.archived
+                       a.status, a.archived, a.decision, a.decision_notes
                 FROM grant_applications a
                 JOIN funding_rounds fr ON fr.id = a.funding_round_id
                 JOIN users owner ON owner.id = a.owning_officer_id
@@ -221,7 +221,9 @@ public class GrantApplicationController {
                         row.getLong("officer_id"),
                         row.getString("officer_name"),
                         row.getString("status"),
-                        row.getBoolean("archived")))
+                        row.getBoolean("archived"),
+                        row.getString("decision"),
+                        row.getString("decision_notes")))
                 .optional()
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "Application not found."));
@@ -353,7 +355,9 @@ public class GrantApplicationController {
             long owningOfficerId,
             String owningOfficerName,
             String status,
-            boolean archived) {}
+            boolean archived,
+            String decision,
+            String decisionNotes) {}
 
     public record CreateApplicationRequest(
             @NotBlank @Size(max = 200) String organizationName,
