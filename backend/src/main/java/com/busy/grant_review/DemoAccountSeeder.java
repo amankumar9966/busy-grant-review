@@ -16,6 +16,7 @@ public class DemoAccountSeeder {
     ApplicationRunner seedDemoAccounts(
             JdbcClient jdbc,
             PasswordEncoder encoder,
+            DemoFixtureSeeder fixtures,
             @Value("${DEMO_PASSWORD}") String password) {
         return args -> {
             addAccount(jdbc, "Demo Officer", "officer@demo.example",
@@ -33,6 +34,7 @@ public class DemoAccountSeeder {
                     ON CONFLICT (name) DO NOTHING
                     """)
                     .update();
+            fixtures.seed();
         };
     }
 
