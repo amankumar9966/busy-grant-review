@@ -26,7 +26,7 @@ public class SecurityConfig {
         return http
                 .authorizeHttpRequests(requests -> requests
                         .requestMatchers("/", "/index.html", "/assets/**",
-                                "/favicon.svg", "/error", "/api/csrf", "/api/login")
+                                "/favicon.svg", "/healthz", "/error", "/api/csrf", "/api/login")
                         .permitAll()
                         .anyRequest().authenticated())
                 .requestCache(cache -> cache.disable())
