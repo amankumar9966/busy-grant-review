@@ -44,6 +44,12 @@ I pasted an npm error showing that it could not find the root `package.json`. An
 
 AI-assisted React patches supplied the session view, grant forms, workflows, and officer tools. I applied each patch, ran the app locally, verified officer and reviewer behavior, and committed the feature. The demo fixture patch was checked on empty PostgreSQL and checked again for repeat seeding.
 
+## Diagnose hosted startup
+
+> i am giving the complete log activity of render, so tell me what to correct so this time i dont get any error.
+
+The log showed that the Docker image built and Spring Boot picked up Render's port. Startup stopped at Flyway when Neon rejected the database login. The advice was to check that the host, database role, and password belonged to the same Neon connection and update the Render environment. I corrected the connection settings and redeployed. The live readiness endpoint returned `ok`, both roles signed in, and the officer found three completed reviews on Open Door Legal Aid.
+
 ## Current status
 
-The local workflows, React screens, and repeatable demo data passed their checks. The deployment package was committed as `953ac20`. Public hosting and the final submission links are pending.
+The local workflows, React screens, and repeatable demo data passed their checks. The deployment package was committed as `953ac20`. The Git history is published on GitHub and the demo runs on Render with PostgreSQL on Neon. [GitHub](https://github.com/amankumar9966/busy-grant-review) · [Live demo](https://busy-grant-review.onrender.com/)

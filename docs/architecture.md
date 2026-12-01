@@ -13,4 +13,4 @@ Spring Security authenticates email and password against PostgreSQL using BCrypt
 
 ## Scope
 
-The demo provisions accounts and round data through a startup profile. Applicant registration, notifications, and configurable rubrics were outside the core workflow. Public hosting uses a single application instance with managed PostgreSQL. Sessions live in the application process, so a restart can require signing in again.
+The demo provisions accounts and round data through a startup profile. Applicant registration, notifications, and configurable rubrics were outside the core workflow. Production serves the React assets and API from one free Render Docker web service, backed by a Neon Free PostgreSQL database. Sessions live in the application process, so a restart can require signing in again.

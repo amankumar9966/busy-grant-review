@@ -1,5 +1,7 @@
 # Grant Review
 
+[Open the live demo](https://busy-grant-review.onrender.com/)
+
 A grant application workspace built with React, Spring Boot, and PostgreSQL. Program officers manage applications, assign reviewers, and record funding decisions. Reviewers see their assignments and can save drafts, complete reviews, and declare conflicts.
 
 ## Run locally
